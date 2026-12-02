@@ -3,7 +3,7 @@
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
-const RECAPTCHA_SITE_KEY = "6Lf4ntUrAAAAAC_d1AU2Um-wqr0iZxVOax6rdkDN";
+const RECAPTCHA_SITE_KEY = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
 
 type Location = { name: string; detail: string; seats: string; price: string; image: string };
 type TrackingValues = Record<string, string>;
@@ -16,7 +16,10 @@ declare global {
     fbq?: (...args: unknown[]) => void;
     oaiq?: (...args: unknown[]) => void;
     trackOpenAILead?: () => void;
-    grecaptcha?: { getResponse: () => string; reset: () => void };
+    grecaptcha?: {
+      ready: (callback: () => void) => void;
+      execute: (siteKey: string, options: { action: string }) => Promise<string>;
+    };
   }
 }
 
@@ -60,39 +63,84 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
   const [status, setStatus] = useState<"idle" | "submitting" | "error">("idle");
   const [error, setError] = useState("");
   const trackingRef = useRef<TrackingValues>({});
+  const captchaScriptRef = useRef<Promise<void> | null>(null);
+  const stepTwoTrackedRef = useRef(false);
 
   useEffect(() => { trackingRef.current = readTrackingValues(); }, []);
   useEffect(() => {
-    if (step !== 2 || document.getElementById("recaptcha-script")) return;
+    if (!RECAPTCHA_SITE_KEY) return;
+    if (document.getElementById("recaptcha-script")) {
+      captchaScriptRef.current = Promise.resolve();
+      return;
+    }
     const script = document.createElement("script");
-    script.id = "recaptcha-script"; script.src = "https://www.google.com/recaptcha/api.js"; script.async = true; script.defer = true;
+    script.id = "recaptcha-script";
+    script.src = `https://www.google.com/recaptcha/api.js?render=${encodeURIComponent(RECAPTCHA_SITE_KEY)}`;
+    script.async = true;
+    script.defer = true;
+    captchaScriptRef.current = new Promise<void>((resolve, reject) => {
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("CAPTCHA_UNAVAILABLE"));
+    });
     document.head.appendChild(script);
-  }, [step]);
+  }, []);
+
+  function pushFailure(failureReason: "captcha_failed" | "api_error" | "network" | "validation") {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({
+      event: "form_submission_failed",
+      form_name: "lease_lead_form",
+      formType: "offices_lp",
+      failure_reason: failureReason,
+    });
+  }
 
   function advanceForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     if (!String(formData.get("no_of_workstations_required") || "").trim() || !String(formData.get("preferred_location") || "").trim()) {
-      setStatus("error"); setError("Please select your team size and preferred location to continue."); return;
+      setStatus("error"); setError("Please select your team size and preferred location to continue."); pushFailure("validation"); return;
     }
     setStatus("idle"); setError(""); setStep(2);
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({ event: "form_step_complete", form_name: "lease_lead_form", step: 1 });
   }
 
+  useEffect(() => {
+    if (step !== 2 || stepTwoTrackedRef.current) return;
+    stepTwoTrackedRef.current = true;
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({ event: "form_step2_view", form_name: "lease_lead_form" });
+  }, [step]);
+
+  async function getCaptchaToken() {
+    if (!RECAPTCHA_SITE_KEY || !captchaScriptRef.current) throw new Error("CAPTCHA_UNAVAILABLE");
+    await captchaScriptRef.current;
+    if (!window.grecaptcha) throw new Error("CAPTCHA_UNAVAILABLE");
+    await new Promise<void>((resolve) => window.grecaptcha?.ready(resolve));
+    return window.grecaptcha.execute(RECAPTCHA_SITE_KEY, { action: "lead" });
+  }
+
   async function submitForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError("");
     const formData = new FormData(event.currentTarget);
-    const captchaResponse = window.grecaptcha?.getResponse() || "";
-    if (!captchaResponse) { setError("Please complete the CAPTCHA before submitting."); return; }
+    const requiredFields = ["full_name", "email", "phone", "company"];
+    if (requiredFields.some((name) => !String(formData.get(name) || "").trim())) {
+      setStatus("error"); setError("Please complete the required fields and try again."); pushFailure("validation"); return;
+    }
     const fieldNames = ["full_name", "email", "phone", "company", "no_of_workstations_required", "preferred_location", "message", "gclid", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
     const cookies = getCookies();
     const payload = { fields: fieldNames.map((name) => ({ name, value: String(formData.get(name) || trackingRef.current[name] || "") })).filter((field) => field.value), context: { hutk: cookies.hubspotutk, pageUri: window.location.href, pageName: document.title } };
     try {
       setStatus("submitting");
+      const captchaResponse = await getCaptchaToken();
       const response = await fetch("/api/lead", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, captchaResponse }) });
-      const result = (await response.json()) as { ok?: boolean; error?: string };
-      if (!response.ok || !result.ok) throw new Error(result.error || "We couldn't send your request. Please call us instead.");
+      const result = (await response.json()) as { ok?: boolean; error?: string; failureReason?: "captcha_failed" | "api_error" | "network" | "validation" };
+      if (!response.ok || !result.ok) {
+        const error = new Error(result.error || "We couldn't send your request. Please call us instead.");
+        error.name = result.failureReason || "api_error";
+        throw error;
+      }
       const { googleCustomerData, metaCustomerData } = buildCustomerData(formData);
       window.dataLayer = window.dataLayer || [];
       let redirected = false;
@@ -111,11 +159,13 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
         eventTimeout: 2_000,
       });
       if (Object.keys(metaCustomerData).length) window.fbq?.("set", "userData", metaCustomerData);
-      window.fbq?.("track", "Lead"); window.grecaptcha?.reset();
+      window.fbq?.("track", "Lead");
       window.trackOpenAILead?.();
     } catch (submissionError) {
-      setStatus("error"); window.grecaptcha?.reset();
-      setError(submissionError instanceof Error ? submissionError.message : "Please try again or call +91 73030 60067.");
+      setStatus("error");
+      const failureReason = submissionError instanceof TypeError ? "network" : submissionError instanceof Error && submissionError.message === "CAPTCHA_UNAVAILABLE" ? "captcha_failed" : submissionError instanceof Error && ["captcha_failed", "api_error", "network", "validation"].includes(submissionError.name) ? submissionError.name as "captcha_failed" | "api_error" | "network" | "validation" : "captcha_failed";
+      pushFailure(failureReason);
+      setError(submissionError instanceof Error && submissionError.message !== "CAPTCHA_UNAVAILABLE" ? submissionError.message : "We couldn't verify your submission. Please try again.");
     }
   }
 
@@ -126,7 +176,7 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
         <label className="form-field">Seats needed<span className="select-wrap"><select name="no_of_workstations_required" defaultValue=""><option value="" disabled>Select team size</option><option value="20 to 30">20 to 30</option><option value="31 to 50">31 to 50</option><option value="51 to 75">51 to 75</option><option value="76 to 100">76 to 100</option><option value="101+">101+</option></select></span></label>
         <label className="form-field">Preferred location<span className="select-wrap"><select name="preferred_location" defaultValue=""><option value="" disabled>Select a corridor</option>{locations.map((location) => <option key={location.name} value={location.name}>{location.name}</option>)}</select></span></label>
       </div>{step === 1 && error && <p className="form-error" role="alert">{error}</p>}<button type="submit" className="primary-button">Next</button></div>
-      <div className="form-step" hidden={step !== 2}><p className="step-label">Last step - where should we send it?</p><div className="form-grid contact-grid"><label>Full name<input name="full_name" required autoComplete="name" placeholder="Your name" /></label><label>Work email<input type="email" name="email" required autoComplete="email" placeholder="you@company.com" /></label><label>Phone number<input type="tel" name="phone" required autoComplete="tel" placeholder="+91 98765 43210" /></label><label>Company<input name="company" required autoComplete="organization" placeholder="Company name" /></label></div><label className="notes-label">Anything else?<input name="message" placeholder="Move-in date, specification or other needs" /></label><div className="captcha-wrap"><div className="g-recaptcha" data-sitekey={RECAPTCHA_SITE_KEY} /></div>{error && <p className="form-error" role="alert">{error}</p>}<button type="submit" className="primary-button" disabled={status === "submitting"}>{status === "submitting" ? "Sending..." : "Send my requirements"}</button><button type="button" className="back-button" onClick={() => { setError(""); setStatus("idle"); setStep(1); }}>Back</button></div>
+      <div className="form-step" hidden={step !== 2}><p className="step-label">Last step - where should we send it?</p><div className="form-grid contact-grid"><label>Full name<input name="full_name" required autoComplete="name" placeholder="Your name" /></label><label>Email<input type="email" name="email" required autoComplete="email" placeholder="name@company.com" /></label><label>Phone number<input type="tel" name="phone" required autoComplete="tel" placeholder="+91 98765 43210" /></label><label>Company<input name="company" required autoComplete="organization" placeholder="Company name" /></label></div><label className="notes-label">Anything else?<input name="message" placeholder="Move-in date, specification or other needs" /></label>{error && <p className="form-error" role="alert">{error}</p>}<button type="submit" className="primary-button" disabled={status === "submitting"}>{status === "submitting" ? "Sending..." : "Send my requirements"}</button><button type="button" className="back-button" onClick={() => { setError(""); setStatus("idle"); setStep(1); }}>Back</button></div>
     </form><p className="panel-locations">Udyog Vihar · NH8 · Sector 32 · Golf Course Extension Road</p>
   </aside>;
 }

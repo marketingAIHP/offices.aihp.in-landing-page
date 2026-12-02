@@ -19,15 +19,38 @@ type HubSpotPayload = {
   captchaResponse?: string;
 };
 
+type CaptchaVerification = {
+  success?: boolean;
+  score?: number;
+};
+
+const RECAPTCHA_VERIFY_URL = "https://www.google.com/recaptcha/api/siteverify";
+
+function failed(error: string, status: number, failureReason: "captcha_failed" | "api_error" | "validation") {
+  return NextResponse.json({ ok: false, error, failureReason }, { status });
+}
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as HubSpotPayload;
 
     if (!body.captchaResponse) {
-      return NextResponse.json(
-        { ok: false, error: "Please complete the CAPTCHA before submitting." },
-        { status: 400 },
-      );
+      return failed("We couldn't verify your submission. Please try again.", 400, "captcha_failed");
+    }
+
+    const secret = process.env.RECAPTCHA_SECRET_KEY;
+    if (!secret) return failed("We couldn't verify your submission. Please try again.", 500, "captcha_failed");
+
+    const captchaBody = new URLSearchParams({ secret, response: body.captchaResponse });
+    const captchaResponse = await fetch(RECAPTCHA_VERIFY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: captchaBody,
+      cache: "no-store",
+    });
+    const captcha = (await captchaResponse.json()) as CaptchaVerification;
+    if (!captcha.success || typeof captcha.score !== "number" || captcha.score < 0.3) {
+      return failed("We couldn't verify your submission. Please try again.", 400, "captcha_failed");
     }
 
     const fields = (body.fields || []).filter(
@@ -35,10 +58,7 @@ export async function POST(request: Request) {
     );
 
     if (!fields.length) {
-      return NextResponse.json(
-        { ok: false, error: "Please complete the required fields and try again." },
-        { status: 400 },
-      );
+      return failed("Please complete the required fields and try again.", 400, "validation");
     }
 
     const hubspotResponse = await fetch(HUBSPOT_SUBMIT_URL, {
@@ -70,7 +90,7 @@ export async function POST(request: Request) {
           : "HubSpot rejected the submission. Please verify the form fields in HubSpot.";
 
       return NextResponse.json(
-        { ok: false, error: errorMessage, details: hubspotJson ?? rawText },
+        { ok: false, error: errorMessage, details: hubspotJson ?? rawText, failureReason: "api_error" },
         { status: hubspotResponse.status },
       );
     }
@@ -81,9 +101,6 @@ export async function POST(request: Request) {
         typeof hubspotJson?.redirectUri === "string" ? hubspotJson.redirectUri : null,
     });
   } catch {
-    return NextResponse.json(
-      { ok: false, error: "We couldn't send your request. Please call us instead." },
-      { status: 500 },
-    );
+    return failed("We couldn't send your request. Please call us instead.", 500, "api_error");
   }
 }

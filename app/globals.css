@@ -110,7 +110,6 @@ h1 { font-size: clamp(52px, 7vw, 98px); line-height: 0.95; margin-bottom: 28px; 
 .step-label { font-size: 12px; text-transform: uppercase; color: var(--teal) !important; letter-spacing: .12em; font-weight: 800; margin-bottom: 16px; }
 .contact-grid { margin-bottom: 14px; }
 .notes-label { margin-top: 4px; }
-.captcha-wrap { min-height: 78px; margin-top: 14px; overflow: hidden; }
 .form-error { color: #ffb4b4 !important; font-size: 13px !important; margin: 10px 0; }
 .back-button { width: 100%; border: 0; background: transparent; color: rgba(255,255,255,.68); padding: 12px; }
 .back-button:hover { color: var(--white); }
