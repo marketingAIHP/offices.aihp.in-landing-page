@@ -110,6 +110,8 @@ export async function POST(request: Request) {
       );
     }
 
+    console.info("Lead submitted to HubSpot", { captchaVerified });
+
     return NextResponse.json({
       ok: true,
       captchaVerified,

@@ -164,7 +164,7 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
       const redirect = () => {
         if (redirected) return;
         redirected = true;
-        window.location.assign("/thank-you");
+        window.location.assign("https://aihp.in/thankyou");
       };
       const fallbackRedirect = window.setTimeout(redirect, 2_000);
       window.dataLayer.push({
