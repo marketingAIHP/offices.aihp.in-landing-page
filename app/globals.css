@@ -111,6 +111,10 @@ h1 { font-size: clamp(52px, 7vw, 98px); line-height: 0.95; margin-bottom: 28px; 
 .contact-grid { margin-bottom: 14px; }
 .notes-label { margin-top: 4px; }
 .form-error { color: #ffb4b4 !important; font-size: 13px !important; margin: 10px 0; }
+.form-field.has-error select { outline: 2px solid #ffb4b4; outline-offset: 2px; }
+.field-error { color: #ffb4b4; font-size: 12px; font-weight: 600; letter-spacing: normal; text-transform: none; }
+.form-contact-fallback { color: rgba(255,255,255,.82); font-size: 13px; line-height: 1.5; margin: 14px 0 0; }
+.form-contact-fallback a { color: var(--teal); font-weight: 700; }
 .back-button { width: 100%; border: 0; background: transparent; color: rgba(255,255,255,.68); padding: 12px; }
 .back-button:hover { color: var(--white); }
 .panel-locations { margin: 28px 0 0; padding-top: 0; font-size: 12px !important; color: rgba(255,255,255,.62) !important; line-height: 1.6; }

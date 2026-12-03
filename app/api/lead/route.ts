@@ -17,6 +17,7 @@ type HubSpotPayload = {
     pageName?: string;
   };
   captchaResponse?: string;
+  captchaUnavailable?: boolean;
 };
 
 type CaptchaVerification = {
@@ -34,31 +35,38 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as HubSpotPayload;
 
-    if (!body.captchaResponse) {
-      return failed("We couldn't verify your submission. Please try again.", 400, "captcha_failed");
-    }
-
-    const secret = process.env.RECAPTCHA_SECRET_KEY;
-    if (!secret) return failed("We couldn't verify your submission. Please try again.", 500, "captcha_failed");
-
-    const captchaBody = new URLSearchParams({ secret, response: body.captchaResponse });
-    const captchaResponse = await fetch(RECAPTCHA_VERIFY_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: captchaBody,
-      cache: "no-store",
-    });
-    const captcha = (await captchaResponse.json()) as CaptchaVerification;
-    if (!captcha.success || typeof captcha.score !== "number" || captcha.score < 0.3) {
-      return failed("We couldn't verify your submission. Please try again.", 400, "captcha_failed");
-    }
-
     const fields = (body.fields || []).filter(
       (field) => field?.name && typeof field.value === "string" && field.value.trim(),
     );
 
-    if (!fields.length) {
+    const submitted = new Set(fields.map((field) => field.name));
+    const requiredFields = ["full_name", "email", "phone", "company", "no_of_workstations_required", "preferred_location"];
+    if (requiredFields.some((field) => !submitted.has(field))) {
       return failed("Please complete the required fields and try again.", 400, "validation");
+    }
+
+    let captchaVerified = false;
+    if (body.captchaResponse) {
+      const secret = process.env.RECAPTCHA_SECRET_KEY;
+      if (!secret) {
+        console.warn("Lead received with a CAPTCHA token but no RECAPTCHA_SECRET_KEY; submitting as unverified.");
+      } else {
+        const captchaBody = new URLSearchParams({ secret, response: body.captchaResponse });
+        const captchaResponse = await fetch(RECAPTCHA_VERIFY_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: captchaBody,
+          cache: "no-store",
+        });
+        const captcha = (await captchaResponse.json()) as CaptchaVerification;
+        if (!captcha.success || typeof captcha.score !== "number" || captcha.score < 0.3) {
+          console.warn("Lead rejected because reCAPTCHA verification failed.");
+          return failed("We couldn't verify your submission. Please try again.", 400, "captcha_failed");
+        }
+        captchaVerified = true;
+      }
+    } else {
+      console.warn(`Lead received without a CAPTCHA token (${body.captchaUnavailable ? "client CAPTCHA unavailable" : "token missing"}); submitting as unverified.`);
     }
 
     const hubspotResponse = await fetch(HUBSPOT_SUBMIT_URL, {
@@ -97,6 +105,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      captchaVerified,
       redirectUri:
         typeof hubspotJson?.redirectUri === "string" ? hubspotJson.redirectUri : null,
     });
