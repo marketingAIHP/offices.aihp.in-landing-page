@@ -164,7 +164,7 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
       const redirect = () => {
         if (redirected) return;
         redirected = true;
-        window.location.assign("/thankyou");
+        window.location.assign("/thank-you");
       };
       const fallbackRedirect = window.setTimeout(redirect, 2_000);
       window.dataLayer.push({

@@ -97,6 +97,13 @@ export async function POST(request: Request) {
           ? hubspotJson.message
           : "HubSpot rejected the submission. Please verify the form fields in HubSpot.";
 
+      // Keep lead values out of logs; HubSpot's response identifies the failed rule.
+      console.error("HubSpot lead submission rejected", {
+        status: hubspotResponse.status,
+        message: errorMessage,
+        details: hubspotJson ?? rawText,
+      });
+
       return NextResponse.json(
         { ok: false, error: errorMessage, details: hubspotJson ?? rawText, failureReason: "api_error" },
         { status: hubspotResponse.status },
