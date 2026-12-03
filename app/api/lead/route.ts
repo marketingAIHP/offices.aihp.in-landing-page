@@ -101,7 +101,7 @@ export async function POST(request: Request) {
       console.error("HubSpot lead submission rejected", {
         status: hubspotResponse.status,
         message: errorMessage,
-        details: hubspotJson ?? rawText,
+        details: JSON.stringify(hubspotJson ?? rawText),
       });
 
       return NextResponse.json(

@@ -60,7 +60,7 @@ function buildCustomerData(formData: FormData) {
 
 export default function LeadForm({ locations }: { locations: readonly Location[] }) {
   const [step, setStep] = useState<1 | 2>(1);
-  const [status, setStatus] = useState<"idle" | "submitting" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "submitting" | "submitted" | "error">("idle");
   const [error, setError] = useState("");
   const [stepOneErrors, setStepOneErrors] = useState<Record<string, string>>({});
   const [hydrated, setHydrated] = useState(false);
@@ -73,6 +73,13 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
     trackingRef.current = readTrackingValues();
     const frame = window.requestAnimationFrame(() => setHydrated(true));
     return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    const restoreCompletedSubmission = (event: PageTransitionEvent) => {
+      if (event.persisted) setStatus((current) => current === "submitting" ? "submitted" : current);
+    };
+    window.addEventListener("pageshow", restoreCompletedSubmission);
+    return () => window.removeEventListener("pageshow", restoreCompletedSubmission);
   }, []);
   useEffect(() => {
     if (!RECAPTCHA_SITE_KEY) return;
@@ -158,6 +165,7 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
         error.name = result.failureReason || "api_error";
         throw error;
       }
+      setStatus("submitted");
       const { googleCustomerData, metaCustomerData } = buildCustomerData(formData);
       window.dataLayer = window.dataLayer || [];
       let redirected = false;
@@ -194,7 +202,7 @@ export default function LeadForm({ locations }: { locations: readonly Location[]
         <label className={`form-field${stepOneErrors.no_of_workstations_required ? " has-error" : ""}`}>Seats needed<span className="select-wrap"><select name="no_of_workstations_required" defaultValue="" aria-invalid={Boolean(stepOneErrors.no_of_workstations_required)} aria-describedby={stepOneErrors.no_of_workstations_required ? "team-size-error" : undefined} onChange={() => setStepOneErrors((errors) => { const rest = { ...errors }; delete rest.no_of_workstations_required; return rest; })}><option value="" disabled>Select team size</option><option value="20 to 30">20 to 30</option><option value="31 to 50">31 to 50</option><option value="51 to 75">51 to 75</option><option value="76 to 100">76 to 100</option><option value="101+">101+</option></select></span>{stepOneErrors.no_of_workstations_required && <span id="team-size-error" className="field-error">{stepOneErrors.no_of_workstations_required}</span>}</label>
         <label className={`form-field${stepOneErrors.preferred_location ? " has-error" : ""}`}>Preferred location<span className="select-wrap"><select name="preferred_location" defaultValue="" aria-invalid={Boolean(stepOneErrors.preferred_location)} aria-describedby={stepOneErrors.preferred_location ? "location-error" : undefined} onChange={() => setStepOneErrors((errors) => { const rest = { ...errors }; delete rest.preferred_location; return rest; })}><option value="" disabled>Select a corridor</option>{locations.map((location) => <option key={location.name} value={location.name}>{location.name}</option>)}</select></span>{stepOneErrors.preferred_location && <span id="location-error" className="field-error">{stepOneErrors.preferred_location}</span>}</label>
       </div><button type="submit" className="primary-button" disabled={!hydrated}>Next</button></div>
-      <div className="form-step" hidden={step !== 2}><p className="step-label">Last step - where should we send it?</p><div className="form-grid contact-grid"><label>Full name<input name="full_name" required autoComplete="name" placeholder="Your name" /></label><label>Email<input type="email" name="email" required autoComplete="email" placeholder="name@company.com" /></label><label>Phone number<input type="tel" name="phone" required autoComplete="tel" placeholder="+91 98765 43210" /></label><label>Company<input name="company" required autoComplete="organization" placeholder="Company name" /></label></div><label className="notes-label">Anything else?<input name="message" placeholder="Move-in date, specification or other needs" /></label>{error && <p className="form-error" role="alert">{error}</p>}<button type="submit" className="primary-button" disabled={!hydrated || status === "submitting"}>{status === "submitting" ? "Sending..." : "Send my requirements"}</button><button type="button" className="back-button" onClick={() => { setError(""); setStatus("idle"); setShowContactFallback(false); setStep(1); }}>Back</button>{showContactFallback && <p className="form-contact-fallback">The form is temporarily unavailable. Call <a href="tel:+917303060067">+91 73030 60067</a> or <a href="https://wa.me/917303060067" target="_blank" rel="noreferrer">message us on WhatsApp</a>.</p>}</div>
+      <div className="form-step" hidden={step !== 2}><p className="step-label">Last step - where should we send it?</p><div className="form-grid contact-grid"><label>Full name<input name="full_name" required autoComplete="name" placeholder="Your name" /></label><label>Email<input type="email" name="email" required autoComplete="email" placeholder="name@company.com" /></label><label>Phone number<input type="tel" name="phone" required autoComplete="tel" placeholder="+91 98765 43210" /></label><label>Company<input name="company" required autoComplete="organization" placeholder="Company name" /></label></div><label className="notes-label">Anything else?<input name="message" placeholder="Move-in date, specification or other needs" /></label>{error && <p className="form-error" role="alert">{error}</p>}<button type="submit" className="primary-button" disabled={!hydrated || status === "submitting" || status === "submitted"}>{status === "submitting" ? "Sending..." : status === "submitted" ? "Request sent" : "Send my requirements"}</button><button type="button" className="back-button" onClick={() => { setError(""); setStatus("idle"); setShowContactFallback(false); setStep(1); }}>Back</button>{showContactFallback && <p className="form-contact-fallback">The form is temporarily unavailable. Call <a href="tel:+917303060067">+91 73030 60067</a> or <a href="https://wa.me/917303060067" target="_blank" rel="noreferrer">message us on WhatsApp</a>.</p>}</div>
     </form><p className="panel-locations">Udyog Vihar · NH8 · Sector 32 · Golf Course Extension Road</p>
   </aside>;
 }
